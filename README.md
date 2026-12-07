@@ -53,7 +53,13 @@ Example: Run fedavg and logofair with Adult.
 ```
 python main.py --algorithm fedavg --data adult --num_round 50 --local_lr 0.001
 
-python main.py --algorithm logofair --data adult --client 5 --alpha 0.5 --fairness_metric DP --post_round 20
+python main.py --algorithm logofair --data adult --num_users 5 --alpha 0.5 --fairness_metric DP --post_round 20
 ```
 
 For additional details on the parameters, please refer to the annotations in options.py.
+
+On heterogeneous splits, local DP requires samples from both sensitive groups.
+Local EO uses the largest disparity among true-label strata where both groups
+are present. A metric with no valid comparison is reported as NaN and omitted
+from local averages and maxima. Global metrics pool observed counts across
+clients before checking whether each comparison is defined.

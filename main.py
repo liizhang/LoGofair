@@ -27,6 +27,8 @@ def read_options():
         else:
             options['gpu'] = False
             print('gpu is unavailable')
+    if not options['gpu']:
+        options['device'] = torch.device("cpu")
 
     # Set seeds
     np.random.seed(1 + options['seed'])

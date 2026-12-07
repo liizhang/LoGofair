@@ -1,12 +1,18 @@
 from fedlearn.algorithm.FedBase import Server as BasicServer
 from fedlearn.models.FedFairPostClient import FFPClient
 from fedlearn.utils.metric import Metrics
+from fedlearn.utils.fairness import finite_max, finite_mean, pool_fairness
 from tqdm import tqdm
 import time
 import numpy as np
 import torch
 import copy
 import os
+
+def _average(totals, counts):
+    count = sum(counts)
+    return sum(totals) / count if count else float('nan')
+
 
 class Server(BasicServer):
     def __init__(self, dataset, options, name=''):
@@ -41,7 +47,7 @@ class Server(BasicServer):
         pre_model_path = self.save_path + 'pre_model.pth'
 
         if self.data_exist == True and os.path.exists(pre_model_path):
-            self.latest_model = torch.load(pre_model_path)
+            self.latest_model = torch.load(pre_model_path, map_location=self.device)
             for c in self.clients:
                 c.set_params(self.latest_model)
                 c.get_val_score()
@@ -223,14 +229,14 @@ class Server(BasicServer):
 
         end_time = time.time()
 
-        val_acc = sum(client_stats['val']['accs']) / sum(client_stats['val']['num_samples'])
+        val_acc = _average(client_stats['val']['accs'], client_stats['val']['num_samples'])
         val_fairness = self.fair_cal(client_stats, "val")
         
-        test_acc = sum(client_stats['test']['accs']) / sum(client_stats['test']['num_samples'])
+        test_acc = _average(client_stats['test']['accs'], client_stats['test']['num_samples'])
         test_fairness = self.fair_cal(client_stats, "test")
 
-        local_fair = [float(client_stats['test']['local_fair_measure'][c]) for c in range(self.num_users)]
-        avg_local_fair = sum(local_fair)/len(local_fair)
+        local_fair = client_stats['test']['local_fair_measure']
+        avg_local_fair = finite_mean(local_fair)
 
         model_stats = {'val_acc':val_acc, 'val_fairness':val_fairness,
                         'test_acc':test_acc, 'test_fairness':test_fairness, 'test_avg_local_fair':avg_local_fair,
@@ -247,7 +253,7 @@ class Server(BasicServer):
         for c in range(self.num_users):
             tqdm.write('>>> Client: {} / Acc: {:.3%} / Fair:{:.4f}'.format(
                         self.val_data['users'][c], 
-                        client_stats['val']['accs'][c] / client_stats['val']['num_samples'][c], 
+                        _average([client_stats['val']['accs'][c]], [client_stats['val']['num_samples'][c]]),
                         float(client_stats['val']['local_fair_measure'][c])
                       ))
         tqdm.write('=' * 102 + "\n")
@@ -258,12 +264,12 @@ class Server(BasicServer):
             for c in range(self.num_users):
                 tqdm.write('=== Test  Client: {} / Acc: {:.3%} / Fair(val):{:.4f} / Fair(test):{:.4f}'.format(
                             self.test_data['users'][c], 
-                            client_stats['test']['accs'][c] / client_stats['test']['num_samples'][c], 
+                            _average([client_stats['test']['accs'][c]], [client_stats['test']['num_samples'][c]]),
                             float(client_stats['val']['local_fair_measure'][c]),
                             float(client_stats['test']['local_fair_measure'][c])
                         ))
-            local_fair = [float(client_stats['test']['local_fair_measure'][c]) for c in range(self.num_users)]
-            tqdm.write(f"=== Test local fair {self.fair_metric}: {max(local_fair)}")
+            local_fair = client_stats['test']['local_fair_measure']
+            tqdm.write(f"=== Test local fair {self.fair_metric}: {finite_max(local_fair)}")
     
     def test(self, clients, current_round):
         begin_time = time.time()
@@ -275,13 +281,13 @@ class Server(BasicServer):
 
         train_fairness = self.fair_cal(client_stats, "train")
 
-        val_acc = sum(client_stats['val']['accs']) / sum(client_stats['val']['num_samples'])
-        val_loss = sum(client_stats['val']['losses']) / sum(client_stats['val']['num_samples'])
+        val_acc = _average(client_stats['val']['accs'], client_stats['val']['num_samples'])
+        val_loss = _average(client_stats['val']['losses'], client_stats['val']['num_samples'])
 
         val_fairness = self.fair_cal(client_stats, "val")
         
-        test_acc = sum(client_stats['test']['accs']) / sum(client_stats['test']['num_samples'])
-        test_loss = sum(client_stats['test']['losses']) / sum(client_stats['test']['num_samples'])
+        test_acc = _average(client_stats['test']['accs'], client_stats['test']['num_samples'])
+        test_loss = _average(client_stats['test']['losses'], client_stats['test']['num_samples'])
 
         test_fairness = self.fair_cal(client_stats, "test")
 
@@ -295,40 +301,8 @@ class Server(BasicServer):
         return model_stats
     
     def fair_cal(self, client_stats, sets="train"):
-        num_A0 = sum([self.data_info[sets+'_client_A_info'][c][0] for c in self.data_info[sets+'_client_A_info']])
-        num_A1 = sum([self.data_info[sets+'_client_A_info'][c][1] for c in self.data_info[sets+'_client_A_info']])
-        num_Y1_A0 = sum([self.data_info[sets+'_client_Y1_A_info'][c][0] for c in self.data_info[sets+'_client_Y1_A_info']])
-        num_Y1_A1 = sum([self.data_info[sets+'_client_Y1_A_info'][c][1] for c in self.data_info[sets+'_client_Y1_A_info']])
-        num_Y0_A0 = sum([self.data_info[sets+'_client_Y0_A_info'][c][0] for c in self.data_info[sets+'_client_Y0_A_info']])
-        num_Y0_A1 = sum([self.data_info[sets+'_client_Y0_A_info'][c][1] for c in self.data_info[sets+'_client_Y0_A_info']])
+        return pool_fairness(client_stats[sets]['local_fair_info'])
 
-        pred_Y1_A0 = pred_Y1_A1 = pred_Y1_A0_Y1 = pred_Y1_A1_Y1 = pred_Y1_A0_Y0 = pred_Y1_A1_Y0 = 0
-        for c_fair_info in client_stats[sets]['local_fair_info']:
-            pred_Y1_A0 += c_fair_info['pred_Y=1_A=0']
-            pred_Y1_A1 += c_fair_info['pred_Y=1_A=1']
-            pred_Y1_A0_Y1 += c_fair_info['pred_Y=1_A=0_Y=1']
-            pred_Y1_A1_Y1 += c_fair_info['pred_Y=1_A=1_Y=1']
-            pred_Y1_A0_Y0 += c_fair_info['pred_Y=1_A=0_Y=0']
-            pred_Y1_A1_Y0 += c_fair_info['pred_Y=1_A=1_Y=0']
-
-        score_Y_A0 = score_Y_A1 = score_Y_A0_Y1 = score_Y_A1_Y1 = score_Y_A0_Y0 = score_Y_A1_Y0 = 0
-        for c_fair_info in client_stats[sets]['local_fair_info']:
-            score_Y_A0 += c_fair_info['score_Y_A=0']
-            score_Y_A1 += c_fair_info['score_Y_A=1']
-            score_Y_A0_Y1 += c_fair_info['score_Y_A=0_Y=1']
-            score_Y_A1_Y1 += c_fair_info['score_Y_A=1_Y=1']
-            score_Y_A0_Y0 += c_fair_info['score_Y_A=0_Y=0']
-            score_Y_A1_Y0 += c_fair_info['score_Y_A=1_Y=0']
-
-        DP = pred_Y1_A0 / num_A0 - pred_Y1_A1 / num_A1
-        cal_DP = torch.abs(torch.tensor(DP)).numpy()
-
-        EO_Y1 = pred_Y1_A0_Y1 / num_Y1_A0 - pred_Y1_A1_Y1 / num_Y1_A1
-        EO_Y0 = pred_Y1_A0_Y0 / num_Y0_A0 - pred_Y1_A1_Y0 / num_Y0_A1
-        cal_EO = torch.max(torch.abs(torch.tensor(EO_Y1)),torch.abs(torch.tensor(EO_Y0))).numpy() 
-
-        return {"DP":float(cal_DP), "EO":float(cal_EO)}
-    
     def print_result(self, current_round, model_stats, client_stats):
         tqdm.write("\n >>> Round: {: >4d} / Acc: {:.3%} / Loss: {:.4f} / Time: {:.2f}s /  Fairness: {} ".format(
             current_round, model_stats['train_acc'], model_stats['train_loss'], model_stats['time'], model_stats['train_fairness']))
