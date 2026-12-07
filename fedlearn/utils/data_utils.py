@@ -124,8 +124,8 @@ def get_data_info(train_data, val_data, test_data):
         for i in list(Alabel):
             A_info[i] += sum(cdata.A == i) 
             val_A_info[i] += sum(cdata.A == i) 
-            val_Y1_A_info[i] = sum((cdata.A == i) * (cdata.Y == 1)) 
-            val_Y0_A_info[i] = sum((cdata.A == i) * (cdata.Y == 0)) 
+            val_Y1_A_info[i] += np.count_nonzero((cdata.A.ravel() == i) & (cdata.Y.ravel() == 1))
+            val_Y0_A_info[i] += np.count_nonzero((cdata.A.ravel() == i) & (cdata.Y.ravel() == 0))
             val_client_A_info[c][i] += sum(cdata.A == i)
             val_client_Y1_A_info[c][i] = sum((cdata.A == i) * (cdata.Y == 1)) 
             val_client_Y0_A_info[c][i] = sum((cdata.A == i) * (cdata.Y == 0)) 
@@ -142,8 +142,6 @@ def get_data_info(train_data, val_data, test_data):
 
     A_num = len(Alabel)
     Y_num = len(Ylabel)
-
-    print(A_info[0])
 
     return {'data_num':train_num + val_num + test_num,
             'train_num':train_num, 'val_num':val_num, 'test_num':test_num, 'Ylabel':Ylabel, 'Alabel':Alabel, 'A_num':A_num, 'Y_num':Y_num, 

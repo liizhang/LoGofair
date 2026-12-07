@@ -115,7 +115,7 @@ class Metrics(object):
         summary_path, hyperparameter = get_summary_path(self.options)
 
         with open(summary_path + "\\test.txt", "a") as f:
-            f.writelines(f"alpha: {self.options['data setting']['alpha']}")
+            f.writelines(f"alpha: {self.options['data_setting']['alpha']}")
             f.writelines("\n")
             f.writelines(f'hyperparameter: {hyperparameter}')
             f.writelines("\n")
